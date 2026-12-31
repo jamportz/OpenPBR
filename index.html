@@ -1817,7 +1817,7 @@ References
 
 [^anisotropy_g]: Technically, $g$ is the _mean cosine of deflection_ of the phase function, which is not specific to the Henyey--Greenstein phase function model [#d'Eon2021].
 
-[^avg_fresnel_metal]: The *hemispherical albedo* (or *average albedo*) of the Fresnel factor, i.e. $\mathbf{E}_\mathrm{avg} \equiv 2 \int_0^1 \mathbf{F}(\mu) \,\mu\,\mathrm{d}\mu$, is required in multiple scattering compensation schemes, for example. For the metal it has no closed form, but it is given to within about $0.02$ for real metals, at any **`specular_weight`**, by the albedo of the Schlick approximation with a correction term chosen to pass through the same reflectivities at normal incidence and at $\bar{\mu}$:
+[^avg_fresnel_metal]: The *hemispherical albedo* (or *average albedo*) of the Fresnel factor, i.e. $\mathbf{E}_\mathrm{avg} \equiv 2 \int_0^1 \mathbf{F}(\mu) \,\mu\,\mathrm{d}\mu$, is required in multiple scattering compensation schemes, for example. For the metal, it must be the albedo of the full metallic Fresnel factor of Equation [metal_fresnel], including any residual edge tint. It has no closed form, but it is given to within about $0.02$ for real metals, and $0.04$ for edge tints no conductor can reach, at any **`specular_weight`**, by the albedo of the Schlick approximation with a correction term chosen to pass through the same reflectivities at normal incidence and at $\bar{\mu}$:
 \begin{equation}
    \mathbf{E}_\mathrm{avg} \approx \mathbf{F}^\prime_0 + (\mathbf{1} - \mathbf{F}^\prime_0)/21 - \mathbf{b}/126 \ , \quad \mathbf{b} = \frac{\mathbf{F}^\prime_\mathrm{Schlick}(\bar{\mu}) - \mathbf{F}_\mathrm{metal}(\bar{\mu})}{\bar{\mu}(1 - \bar{\mu})^6} \ ,
 \end{equation}
