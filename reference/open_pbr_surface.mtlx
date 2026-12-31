@@ -461,6 +461,28 @@
       <input name="in1" type="float" nodename="thin_film_thickness_nonnegative" />
       <input name="in2" type="float" value="1000.0" />
     </multiply>
+    <!-- Under a coat, the film's IOR is relative to the coat, as is the base's. The thin film of MaterialX assumes IOR 1
+         above the film, so the film gets the IOR ratio thin_film_ior / coat_ior, blended with thin_film_ior by coat_weight
+         as for the base, and the thickness is divided by the same factor, which keeps the optical path
+         thin_film_ior * thickness. (The GLSL thin film raises an IOR ratio below 1 to 1, so there a film whose IOR is
+         below the coat's has no effect under a full coat, whereas physically it is only fainter.) -->
+    <divide name="coat_ior_inverse" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="coat_ior_nonnegative" />
+    </divide>
+    <mix name="thin_film_coat_factor" type="float">
+      <input name="fg" type="float" nodename="coat_ior_inverse" />
+      <input name="bg" type="float" value="1.0" />
+      <input name="mix" type="float" nodename="coat_weight_clamped" />
+    </mix>
+    <multiply name="thin_film_ior_ratio" type="float">
+      <input name="in1" type="float" nodename="thin_film_ior_nonnegative" />
+      <input name="in2" type="float" nodename="thin_film_coat_factor" />
+    </multiply>
+    <divide name="thin_film_thickness_scaled" type="float">
+      <input name="in1" type="float" nodename="thin_film_thickness_nm" />
+      <input name="in2" type="float" nodename="thin_film_coat_factor" />
+    </divide>
 
     <!-- Dielectric Base -->
       <!-- apply IOR ratio inversion method to avoid TIR artifact (as in Coat TIR section of spec) -->
@@ -568,8 +590,8 @@
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
       <input name="scatter_mode" type="string" value="R" />
-      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_nm" />
-      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_nonnegative" />
+      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_scaled" />
+      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_ratio" />
     </dielectric_bsdf>
     <mix name="dielectric_reflection_tf_mix" type="BSDF">
       <input name="fg" type="BSDF" nodename="dielectric_reflection_tf" />
@@ -593,8 +615,8 @@
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
       <input name="scatter_mode" type="string" value="R" />
-      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_nm" />
-      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_nonnegative" />
+      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_scaled" />
+      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_ratio" />
     </dielectric_bsdf>
     <mix name="dielectric_reflection_haze_tf_mix" type="BSDF">
       <input name="fg" type="BSDF" nodename="dielectric_reflection_haze_tf" />
@@ -617,24 +639,16 @@
       <input name="in2" type="float" nodename="base_weight_clamped" />
     </multiply>
     <!-- The metal is the conductor with reflectance F0 = base_weight * base_color at normal incidence, and specular_color
-         times the Schlick reflectance at the grazing angle cosine 1/7 (about 82 degrees). As for the dielectric,
-         specular_weight modulates its complex IOR: see the helper open_pbr_metal_ior. -->
+         times the Schlick reflectance at the grazing angle cosine 1/7 (about 82 degrees). As for the dielectric, a coat
+         changes its complex IOR ratio, and specular_weight then modulates it: see the helper open_pbr_metal_ior. Its
+         output reflectance, the modulated reflectance at normal incidence, feeds the coat-darkening estimate Emetal. -->
     <open_pbr_metal_ior name="metal_ior" type="multioutput">
       <input name="F0" type="color3" nodename="metal_reflectivity" />
       <input name="tint" type="color3" nodename="specular_color_clamped" />
       <input name="specular_weight" type="float" nodename="specular_weight_nonnegative" />
+      <input name="coat_ior" type="float" nodename="coat_ior_nonnegative" />
+      <input name="coat_weight" type="float" nodename="coat_weight_clamped" />
     </open_pbr_metal_ior>
-    <!-- The modulated reflectance at normal incidence, specular_weight * F0 capped just below 1, for the coat-darkening
-         estimate Emetal -->
-    <multiply name="metal_F0_scaled" type="color3">
-      <input name="in1" type="color3" nodename="metal_reflectivity" />
-      <input name="in2" type="float" nodename="specular_weight_nonnegative" />
-    </multiply>
-    <clamp name="metal_F0_modulated" type="color3">
-      <input name="in" type="color3" nodename="metal_F0_scaled" />
-      <input name="low" type="float" value="0.0" />
-      <input name="high" type="float" value="0.99999" />
-    </clamp>
     <conductor_bsdf name="metal_bsdf" type="BSDF">
       <input name="ior" type="color3" nodename="metal_ior" output="ior" />
       <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
@@ -648,8 +662,8 @@
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
-      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_nm" />
-      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_nonnegative" />
+      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_scaled" />
+      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_ratio" />
     </conductor_bsdf>
     <mix name="metal_bsdf_tf_mix" type="BSDF">
       <input name="fg" type="BSDF" nodename="metal_bsdf_tf" />
@@ -671,8 +685,8 @@
       <input name="roughness" type="vector2" nodename="haze_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
-      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_nm" />
-      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_nonnegative" />
+      <input name="thinfilm_thickness" type="float" nodename="thin_film_thickness_scaled" />
+      <input name="thinfilm_ior" type="float" nodename="thin_film_ior_ratio" />
     </conductor_bsdf>
     <mix name="metal_bsdf_haze_tf_mix" type="BSDF">
       <input name="fg" type="BSDF" nodename="metal_bsdf_haze_tf" />
@@ -757,9 +771,9 @@
       <input name="in1" type="float" value="1.0" />
       <input name="in2" type="float" nodename="one_minus_coat_F0_over_eta2" />
     </subtract>
-    <!-- Approximate base metal albedo estimate, Emetal: the modulated reflectance at normal incidence  -->
+    <!-- Approximate base metal albedo estimate, Emetal: the modulated reflectance at normal incidence under the coat  -->
     <dot name="Emetal" type="color3">
-      <input name="in" type="color3" nodename="metal_F0_modulated" />
+      <input name="in" type="color3" nodename="metal_ior" output="reflectance" />
     </dot>
     <!-- Approximate base dielectric albedo estimate, Edielectric  -->
     <mix name="Edielectric" type="color3">
@@ -968,12 +982,15 @@
     OpenPBR metal IOR node definition
   -->
   <nodedef name="ND_open_pbr_metal_ior" node="open_pbr_metal_ior" nodegroup="pbr"
-           doc="Complex IOR (ior, extinction) of the OpenPBR metal, per channel: the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7, using the closed-form approximation recommended in the OpenPBR specification, then modulated by specular_weight as for the dielectric, which scales the reflectance at normal incidence to specular_weight * F0, capped just below 1, keeping the phase of the normal-incidence reflection amplitude.">
+           doc="Complex IOR ratio (ior, extinction) of the OpenPBR metal to the medium above it, per channel: the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7 in vacuum (the graph takes the ambient medium to be vacuum), using the closed-form approximation recommended in the OpenPBR specification. A coat scales the ratio by 1/coat_ior (blended by coat_weight, as for the dielectric), and specular_weight then modulates it as for the dielectric, which scales the reflectance at normal incidence to specular_weight times its value under the coat, capped just below 1, keeping the phase of the normal-incidence reflection amplitude. The output reflectance is that modulated reflectance at normal incidence.">
     <input name="F0" type="color3" value="0.8, 0.8, 0.8" />
     <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
     <input name="specular_weight" type="float" value="1.0" />
+    <input name="coat_ior" type="float" value="1.6" />
+    <input name="coat_weight" type="float" value="0.0" />
     <output name="ior" type="color3" />
     <output name="extinction" type="color3" />
+    <output name="reflectance" type="color3" />
   </nodedef>
 
   <!--
@@ -1061,21 +1078,6 @@
       <input name="in1" type="color3" nodename="cosine_estimate" />
       <input name="in2" type="float" value="1.0" />
     </min>
-    <!-- specular_weight scales the reflectance at normal incidence to specular_weight * F0, capped just below 1,
-         keeping the phase: R0' = sqrt(F0') (cos phi + i sin phi) -->
-    <multiply name="F0_scaled" type="color3">
-      <input name="in1" type="color3" interfacename="F0" />
-      <input name="in2" type="float" interfacename="specular_weight" />
-    </multiply>
-    <clamp name="F0_modulated" type="color3">
-      <input name="in" type="color3" nodename="F0_scaled" />
-      <input name="low" type="float" value="0.0" />
-      <input name="high" type="float" value="0.99999" />
-    </clamp>
-    <power name="R0_magnitude" type="color3">
-      <input name="in1" type="color3" nodename="F0_modulated" />
-      <input name="in2" type="float" value="0.5" />
-    </power>
     <multiply name="phase_cosine_sq" type="color3">
       <input name="in1" type="color3" nodename="phase_cosine" />
       <input name="in2" type="color3" nodename="phase_cosine" />
@@ -1092,15 +1094,15 @@
       <input name="in2" type="float" value="0.5" />
     </power>
     <multiply name="R0_real" type="color3">
-      <input name="in1" type="color3" nodename="R0_magnitude" />
+      <input name="in1" type="color3" nodename="amplitude" />
       <input name="in2" type="color3" nodename="phase_cosine" />
     </multiply>
     <multiply name="R0_imag" type="color3">
-      <input name="in1" type="color3" nodename="R0_magnitude" />
+      <input name="in1" type="color3" nodename="amplitude" />
       <input name="in2" type="color3" nodename="phase_sine" />
     </multiply>
-    <!-- The modulated complex IOR (1 + R0')/(1 - R0'): real part (1 - F0')/|1 - R0'|^2, imaginary part
-         2 Im(R0')/|1 - R0'|^2 -->
+    <!-- The conductor's complex IOR ratio n = (1 + R0)/(1 - R0) to the ambient medium: real part (1 - F0)/|1 - R0|^2,
+         imaginary part 2 Im(R0)/|1 - R0|^2, and |n|^2 = |1 + R0|^2/|1 - R0|^2 = (1 + F0 + 2 Re(R0))/|1 - R0|^2 -->
     <invert name="one_minus_R0_real" type="color3">
       <input name="in" type="color3" nodename="R0_real" />
     </invert>
@@ -1112,9 +1114,181 @@
       <input name="in1" type="color3" nodename="R0_imag" />
       <input name="in2" type="color3" nodename="R0_imag" />
     </multiply>
-    <add name="ior_denom" type="color3">
+    <add name="eta_denom" type="color3">
       <input name="in1" type="color3" nodename="one_minus_R0_real_sq" />
       <input name="in2" type="color3" nodename="R0_imag_sq" />
+    </add>
+    <divide name="eta_real" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_F0" />
+      <input name="in2" type="color3" nodename="eta_denom" />
+    </divide>
+    <multiply name="two_R0_imag" type="color3">
+      <input name="in1" type="color3" nodename="R0_imag" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <divide name="eta_imag" type="color3">
+      <input name="in1" type="color3" nodename="two_R0_imag" />
+      <input name="in2" type="color3" nodename="eta_denom" />
+    </divide>
+    <multiply name="two_R0_real" type="color3">
+      <input name="in1" type="color3" nodename="R0_real" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <add name="one_plus_F0" type="color3">
+      <input name="in1" type="color3" nodename="F0_safe" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <add name="one_plus_R0_sq" type="color3">
+      <input name="in1" type="color3" nodename="one_plus_F0" />
+      <input name="in2" type="color3" nodename="two_R0_real" />
+    </add>
+    <divide name="eta_magnitude_sq" type="color3">
+      <input name="in1" type="color3" nodename="one_plus_R0_sq" />
+      <input name="in2" type="color3" nodename="eta_denom" />
+    </divide>
+    <!-- Under a coat, the medium above the metal is the coat, which scales the ratio by the real factor 1/coat_ior. If that
+         gives |n| < 1 (only for very dark metals), a base evaluated without refraction into the coat would show a false
+         total reflection at grazing angles, so, as the dielectric's IOR ratio is inverted, the ratio is replaced by its
+         inverse conjugate, n/|n|^2. That is the real factor coat_ior/|n|^2, so the factor is
+         max(1/coat_ior, coat_ior/|n|^2). As for the dielectric, a partial coat blends the factor with 1 by coat_weight,
+         approximating the mix of coated and uncoated metal. -->
+    <max name="coat_ior_safe" type="float">
+      <input name="in1" type="float" interfacename="coat_ior" />
+      <input name="in2" type="float" value="0.0001" />
+    </max>
+    <divide name="coat_factor_scale" type="float">
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" nodename="coat_ior_safe" />
+    </divide>
+    <convert name="coat_ior_color" type="color3">
+      <input name="in" type="float" nodename="coat_ior_safe" />
+    </convert>
+    <divide name="coat_factor_inverted" type="color3">
+      <input name="in1" type="color3" nodename="coat_ior_color" />
+      <input name="in2" type="color3" nodename="eta_magnitude_sq" />
+    </divide>
+    <max name="coat_factor_full" type="color3">
+      <input name="in1" type="color3" nodename="coat_factor_inverted" />
+      <input name="in2" type="float" nodename="coat_factor_scale" />
+    </max>
+    <mix name="coat_factor" type="color3">
+      <input name="fg" type="color3" nodename="coat_factor_full" />
+      <input name="bg" type="color3" value="1.0, 1.0, 1.0" />
+      <input name="mix" type="float" interfacename="coat_weight" />
+    </mix>
+    <multiply name="etae_real" type="color3">
+      <input name="in1" type="color3" nodename="eta_real" />
+      <input name="in2" type="color3" nodename="coat_factor" />
+    </multiply>
+    <multiply name="etae_imag" type="color3">
+      <input name="in1" type="color3" nodename="eta_imag" />
+      <input name="in2" type="color3" nodename="coat_factor" />
+    </multiply>
+    <!-- The amplitude Re = (ne - 1)/(ne + 1) at normal incidence under the coat: real part (|ne|^2 - 1)/|ne + 1|^2,
+         imaginary part 2 Im(ne)/|ne + 1|^2, and the reflectance Fe = |ne - 1|^2/|ne + 1|^2 -->
+    <multiply name="etae_imag_sq" type="color3">
+      <input name="in1" type="color3" nodename="etae_imag" />
+      <input name="in2" type="color3" nodename="etae_imag" />
+    </multiply>
+    <add name="etae_plus_one" type="color3">
+      <input name="in1" type="color3" nodename="etae_real" />
+      <input name="in2" type="float" value="1.0" />
+    </add>
+    <multiply name="etae_plus_one_sq" type="color3">
+      <input name="in1" type="color3" nodename="etae_plus_one" />
+      <input name="in2" type="color3" nodename="etae_plus_one" />
+    </multiply>
+    <add name="Re_denom" type="color3">
+      <input name="in1" type="color3" nodename="etae_plus_one_sq" />
+      <input name="in2" type="color3" nodename="etae_imag_sq" />
+    </add>
+    <subtract name="etae_minus_one" type="color3">
+      <input name="in1" type="color3" nodename="etae_real" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <multiply name="etae_minus_one_sq" type="color3">
+      <input name="in1" type="color3" nodename="etae_minus_one" />
+      <input name="in2" type="color3" nodename="etae_minus_one" />
+    </multiply>
+    <add name="Re_numer" type="color3">
+      <input name="in1" type="color3" nodename="etae_minus_one_sq" />
+      <input name="in2" type="color3" nodename="etae_imag_sq" />
+    </add>
+    <divide name="Fe" type="color3">
+      <input name="in1" type="color3" nodename="Re_numer" />
+      <input name="in2" type="color3" nodename="Re_denom" />
+    </divide>
+    <multiply name="etae_real_sq" type="color3">
+      <input name="in1" type="color3" nodename="etae_real" />
+      <input name="in2" type="color3" nodename="etae_real" />
+    </multiply>
+    <add name="etae_magnitude_sq" type="color3">
+      <input name="in1" type="color3" nodename="etae_real_sq" />
+      <input name="in2" type="color3" nodename="etae_imag_sq" />
+    </add>
+    <subtract name="etae_magnitude_sq_minus_one" type="color3">
+      <input name="in1" type="color3" nodename="etae_magnitude_sq" />
+      <input name="in2" type="float" value="1.0" />
+    </subtract>
+    <divide name="Re_real" type="color3">
+      <input name="in1" type="color3" nodename="etae_magnitude_sq_minus_one" />
+      <input name="in2" type="color3" nodename="Re_denom" />
+    </divide>
+    <multiply name="two_etae_imag" type="color3">
+      <input name="in1" type="color3" nodename="etae_imag" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <divide name="Re_imag" type="color3">
+      <input name="in1" type="color3" nodename="two_etae_imag" />
+      <input name="in2" type="color3" nodename="Re_denom" />
+    </divide>
+    <!-- specular_weight scales the reflectance at normal incidence to specular_weight * Fe, capped just below 1,
+         keeping the phase: R0' = Re sqrt(F0'/Fe) -->
+    <multiply name="F0_scaled" type="color3">
+      <input name="in1" type="color3" nodename="Fe" />
+      <input name="in2" type="float" interfacename="specular_weight" />
+    </multiply>
+    <clamp name="F0_modulated" type="color3">
+      <input name="in" type="color3" nodename="F0_scaled" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="0.99999" />
+    </clamp>
+    <max name="Fe_safe" type="color3">
+      <input name="in1" type="color3" nodename="Fe" />
+      <input name="in2" type="float" value="0.00000001" />
+    </max>
+    <divide name="amplitude_scale_sq" type="color3">
+      <input name="in1" type="color3" nodename="F0_modulated" />
+      <input name="in2" type="color3" nodename="Fe_safe" />
+    </divide>
+    <power name="amplitude_scale" type="color3">
+      <input name="in1" type="color3" nodename="amplitude_scale_sq" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <multiply name="R0m_real" type="color3">
+      <input name="in1" type="color3" nodename="Re_real" />
+      <input name="in2" type="color3" nodename="amplitude_scale" />
+    </multiply>
+    <multiply name="R0m_imag" type="color3">
+      <input name="in1" type="color3" nodename="Re_imag" />
+      <input name="in2" type="color3" nodename="amplitude_scale" />
+    </multiply>
+    <!-- The modulated complex IOR ratio (1 + R0')/(1 - R0'): real part (1 - F0')/|1 - R0'|^2, imaginary part
+         2 Im(R0')/|1 - R0'|^2 -->
+    <invert name="one_minus_R0m_real" type="color3">
+      <input name="in" type="color3" nodename="R0m_real" />
+    </invert>
+    <multiply name="one_minus_R0m_real_sq" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_R0m_real" />
+      <input name="in2" type="color3" nodename="one_minus_R0m_real" />
+    </multiply>
+    <multiply name="R0m_imag_sq" type="color3">
+      <input name="in1" type="color3" nodename="R0m_imag" />
+      <input name="in2" type="color3" nodename="R0m_imag" />
+    </multiply>
+    <add name="ior_denom" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_R0m_real_sq" />
+      <input name="in2" type="color3" nodename="R0m_imag_sq" />
     </add>
     <invert name="one_minus_F0_modulated" type="color3">
       <input name="in" type="color3" nodename="F0_modulated" />
@@ -1123,16 +1297,17 @@
       <input name="in1" type="color3" nodename="one_minus_F0_modulated" />
       <input name="in2" type="color3" nodename="ior_denom" />
     </divide>
-    <multiply name="two_R0_imag" type="color3">
-      <input name="in1" type="color3" nodename="R0_imag" />
+    <multiply name="two_R0m_imag" type="color3">
+      <input name="in1" type="color3" nodename="R0m_imag" />
       <input name="in2" type="float" value="2.0" />
     </multiply>
     <divide name="ior_imag" type="color3">
-      <input name="in1" type="color3" nodename="two_R0_imag" />
+      <input name="in1" type="color3" nodename="two_R0m_imag" />
       <input name="in2" type="color3" nodename="ior_denom" />
     </divide>
     <output name="ior" type="color3" nodename="ior_real" />
     <output name="extinction" type="color3" nodename="ior_imag" />
+    <output name="reflectance" type="color3" nodename="F0_modulated" />
   </nodegraph>
 
   <!--
