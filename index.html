@@ -543,13 +543,7 @@ The metallic Fresnel factor $\mathbf{F}_{\mathrm{metal}}(\mu)$ is that of a smoo
 F_\mathrm{conductor}(\mu;\, \tilde{n}) = \frac{1}{2} \left( \left| \frac{\mu - \tilde{n} \mu_t}{\mu + \tilde{n} \mu_t} \right|^2 + \left| \frac{\tilde{n} \mu - \mu_t}{\tilde{n} \mu + \mu_t} \right|^2 \right) \ , \quad \mathrm{with} \quad \mu_t = \sqrt{1 - (1 - \mu^2)/\tilde{n}^2} \ .
 \end{equation}
 
-The complex IOR of the metal is not itself a parameter. The metallic Fresnel factor is determined by the two metal colors and **`specular_weight`**, as follows:
-
-  1. The two colors give the reflectivity $\mathbf{F}_0$ at normal incidence, and the reflectivity $\mathbf{F}_{82}$ at a grazing angle of about $82^\circ$ via the Schlick approximation (Equation [metal_colors] and Equation [metal_edge]).
-  2. In each color channel, the metal is the physical conductor whose Fresnel factor passes through both reflectivities (Equation [metal_ior]), with a complex IOR $\tilde{\mathbf{n}}$ given by a simple closed-form inversion (Equation [metal_R0]).
-  3. If $\mathbf{F}_{82}$ is too low for any conductor, the conductor's Fresnel factor is multiplied by a residual edge tint, which brings it down to $\mathbf{F}_{82}$ (Equation [metal_residual]).
-  4. The **`specular_weight`** modulates the ratio of $\tilde{\mathbf{n}}$ to the IOR of the medium above, the ambient medium or a coat (Equation [coated_metal_ior]), in the same way as the IOR of the dielectric base (Equation [modulated_metal_ior]).
-  5. The metallic Fresnel factor is the Fresnel factor of the modulated conductor, including any thin film on it, multiplied by the residual edge tint (Equation [metal_fresnel]).
+The metal is defined to be the physical conductor, i.e. a material with a complex IOR (which is not itself a parameter), that produces the requested colors $\mathbf{F}_0$ and $\mathbf{F}_{82}$ at normal and grazing incidence respectively. Where the requested grazing color is darker than any conductor can produce, a residual edge tint is applied as well. The **`specular_weight`** scales the reflectivity $\mathbf{F}_0$ linearly (capped at one), by acting on the complex IOR in the same way as on the IOR of the dielectric. A coat and a thin film act on the conductor as they physically would, and the residual edge tint multiplies the result last (Figure [metal_pipeline]). The details are given in full below.
 
 ![Figure [metal_pipeline]: How the metallic Fresnel factor is formed. The two colors give the conductor $\tilde{n}$. The IOR of the medium above (the ambient medium or a coat) and **`specular_weight`** change its IOR ratio, as for the dielectric, giving $\tilde{n}^\prime$, and $\mathbf{F}_\mathrm{phys}$ is the Fresnel factor of $\tilde{n}^\prime$, with or without a thin film. The residual edge tint depends only on the two colors, is one for every real metal, and multiplies the result last.](images/metal_pipeline.svg width="70%" align="center")
 
