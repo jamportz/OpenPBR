@@ -638,10 +638,13 @@
       <input name="in1" type="color3" nodename="base_color_clamped" />
       <input name="in2" type="float" nodename="base_weight_clamped" />
     </multiply>
-    <!-- The metal is the conductor with reflectance F0 = base_weight * base_color at normal incidence, and specular_color
-         times the Schlick reflectance at the grazing angle cosine 1/7 (about 82 degrees). As for the dielectric, a coat
-         changes its complex IOR ratio, and specular_weight then modulates it: see the helper open_pbr_metal_ior. Its
-         output reflectance, the modulated reflectance at normal incidence, feeds the coat-darkening estimate Emetal. -->
+    <!-- The two colors define the conductor with reflectance F0 = base_weight * base_color at normal incidence, and
+         specular_color times the Schlick reflectance at the grazing angle cosine 1/7 (about 82 degrees). As for the
+         dielectric, a coat changes its complex IOR ratio, and specular_weight then modulates it: see the helper
+         open_pbr_metal_ior. Without a film, the metal is the F82-tint curve (generalized_schlick_bsdf) through the
+         modified conductor's reflectance at normal incidence (output reflectance, which also feeds the coat-darkening
+         estimate Emetal), with the edge tint color82 that scales the requested reflectance at 1/7 in proportion to the
+         conductor's. A thin film sits on the modified conductor itself (conductor_bsdf). -->
     <open_pbr_metal_ior name="metal_ior" type="multioutput">
       <input name="F0" type="color3" nodename="metal_reflectivity" />
       <input name="tint" type="color3" nodename="specular_color_clamped" />
@@ -649,13 +652,22 @@
       <input name="coat_ior" type="float" nodename="coat_ior_nonnegative" />
       <input name="coat_weight" type="float" nodename="coat_weight_clamped" />
     </open_pbr_metal_ior>
-    <conductor_bsdf name="metal_bsdf" type="BSDF">
-      <input name="ior" type="color3" nodename="metal_ior" output="ior" />
-      <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
+    <!-- At specular_weight 0 the conductor is index-matched and reflects nothing, so the bare metal is omitted (the
+         F82-tint curve would keep a faint rim at grazing angles) -->
+    <ifgreater name="metal_bare_weight" type="float">
+      <input name="value1" type="float" nodename="specular_weight_nonnegative" />
+      <input name="value2" type="float" value="0.0" />
+      <input name="in1" type="float" value="1.0" />
+      <input name="in2" type="float" value="0.0" />
+    </ifgreater>
+    <generalized_schlick_bsdf name="metal_bsdf" type="BSDF">
+      <input name="weight" type="float" nodename="metal_bare_weight" />
+      <input name="color0" type="color3" nodename="metal_ior" output="reflectance" />
+      <input name="color82" type="color3" nodename="metal_ior" output="color82" />
       <input name="roughness" type="vector2" nodename="main_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
-    </conductor_bsdf>
+    </generalized_schlick_bsdf>
     <conductor_bsdf name="metal_bsdf_tf" type="BSDF">
       <input name="ior" type="color3" nodename="metal_ior" output="ior" />
       <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
@@ -672,13 +684,14 @@
     </mix>
 
     <!-- Metal Haze -->
-    <conductor_bsdf name="metal_bsdf_haze" type="BSDF">
-      <input name="ior" type="color3" nodename="metal_ior" output="ior" />
-      <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
+    <generalized_schlick_bsdf name="metal_bsdf_haze" type="BSDF">
+      <input name="weight" type="float" nodename="metal_bare_weight" />
+      <input name="color0" type="color3" nodename="metal_ior" output="reflectance" />
+      <input name="color82" type="color3" nodename="metal_ior" output="color82" />
       <input name="roughness" type="vector2" nodename="haze_roughness" />
       <input name="normal" type="vector3" interfacename="geometry_normal" />
       <input name="tangent" type="vector3" interfacename="geometry_tangent" />
-    </conductor_bsdf>
+    </generalized_schlick_bsdf>
     <conductor_bsdf name="metal_bsdf_haze_tf" type="BSDF">
       <input name="ior" type="color3" nodename="metal_ior" output="ior" />
       <input name="extinction" type="color3" nodename="metal_ior" output="extinction" />
@@ -699,54 +712,8 @@
       <input name="mix" type="float" nodename="specular_haze_clamped" />
     </mix>
 
-    <!-- Residual edge tint. If specular_color asks for an edge darker than any conductor with reflectance F0 at normal
-         incidence can produce, the conductor above is the closest one (the k = 0 dielectric with R0 = sqrt(F0)), and the
-         metal is multiplied by F_res = 1 - (1 - C_res) g(cos). Here C_res = min(1, F82/F82_min) is the requested edge
-         reflectance as a fraction of the lowest possible one, and g(cos) = cos (1 - cos)^6 / (mu (1 - mu)^6), with mu = 1/7,
-         is Hoffman's term, normalized to 1 at the grazing angle cosine 1/7 where it peaks. F_res is 1 for any edge tint a
-         conductor can produce, including all real metals. The specification evaluates it per microfacet. conductor_bsdf has
-         no input for that, so the graph evaluates it at the facing ratio N.V, and applies it to the whole metal lobe, after
-         the thin film. -->
-    <open_pbr_metal_residual name="metal_residual_tint_color" type="color3">
-      <input name="F0" type="color3" nodename="metal_reflectivity" />
-      <input name="tint" type="color3" nodename="specular_color_clamped" />
-    </open_pbr_metal_residual>
-    <facingratio name="metal_facing_ratio" type="float">
-      <input name="normal" type="vector3" interfacename="geometry_normal" />
-    </facingratio>
-    <invert name="metal_one_minus_cosine" type="float">
-      <input name="in" type="float" nodename="metal_facing_ratio" />
-    </invert>
-    <power name="metal_one_minus_cosine_6" type="float">
-      <input name="in1" type="float" nodename="metal_one_minus_cosine" />
-      <input name="in2" type="float" value="6.0" />
-    </power>
-    <multiply name="metal_hoffman_term" type="float">
-      <input name="in1" type="float" nodename="metal_facing_ratio" />
-      <input name="in2" type="float" nodename="metal_one_minus_cosine_6" />
-    </multiply>
-    <!-- 1/(mu (1 - mu)^6) = 7^7/6^6 at mu = 1/7 -->
-    <multiply name="metal_hoffman_term_normalized" type="float">
-      <input name="in1" type="float" nodename="metal_hoffman_term" />
-      <input name="in2" type="float" value="17.651383" />
-    </multiply>
-    <invert name="metal_residual_dip" type="color3">
-      <input name="in" type="color3" nodename="metal_residual_tint_color" />
-    </invert>
-    <multiply name="metal_residual_dip_scaled" type="color3">
-      <input name="in1" type="color3" nodename="metal_residual_dip" />
-      <input name="in2" type="float" nodename="metal_hoffman_term_normalized" />
-    </multiply>
-    <invert name="metal_residual_tint" type="color3">
-      <input name="in" type="color3" nodename="metal_residual_dip_scaled" />
-    </invert>
-    <multiply name="metal_bsdf_with_residual" type="BSDF">
-      <input name="in1" type="BSDF" nodename="metal_bsdf_with_haze" />
-      <input name="in2" type="color3" nodename="metal_residual_tint" />
-    </multiply>
-
     <mix name="base_substrate" type="BSDF">
-      <input name="fg" type="BSDF" nodename="metal_bsdf_with_residual" />
+      <input name="fg" type="BSDF" nodename="metal_bsdf_with_haze" />
       <input name="bg" type="BSDF" nodename="dielectric_base" />
       <input name="mix" type="float" nodename="base_metalness_clamped" />
     </mix>
@@ -982,7 +949,7 @@
     OpenPBR metal IOR node definition
   -->
   <nodedef name="ND_open_pbr_metal_ior" node="open_pbr_metal_ior" nodegroup="pbr"
-           doc="Complex IOR ratio (ior, extinction) of the OpenPBR metal to the medium above it, per channel: the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7 in vacuum (the graph takes the ambient medium to be vacuum), using the closed-form approximation recommended in the OpenPBR specification. A coat scales the ratio by 1/coat_ior (blended by coat_weight, as for the dielectric), and specular_weight then modulates it as for the dielectric, which scales the reflectance at normal incidence to specular_weight times its value under the coat, capped just below 1, keeping the phase of the normal-incidence reflection amplitude. The output reflectance is that modulated reflectance at normal incidence.">
+           doc="Complex IOR ratio (ior, extinction) of the OpenPBR metal to the medium above it, per channel: the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7 in vacuum (the graph takes the ambient medium to be vacuum), found by bisection on the phase of its reflection amplitude at normal incidence. A coat scales the ratio by 1/coat_ior (blended by coat_weight, as for the dielectric), and specular_weight then modulates it as for the dielectric, which scales the reflectance at normal incidence to specular_weight times its value under the coat, capped just below 1, keeping the phase of the normal-incidence reflection amplitude. The output reflectance is that modulated reflectance at normal incidence, and color82 is the edge tint of the F82-tint curve of the bare metal: the requested reflectance at 1/7, scaled by the ratio of the modified conductor's reflectance there to the unmodified conductor's, as a fraction of the Schlick reflectance there for the modulated reflectance at normal incidence.">
     <input name="F0" type="color3" value="0.8, 0.8, 0.8" />
     <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
     <input name="specular_weight" type="float" value="1.0" />
@@ -991,6 +958,7 @@
     <output name="ior" type="color3" />
     <output name="extinction" type="color3" />
     <output name="reflectance" type="color3" />
+    <output name="color82" type="color3" />
   </nodedef>
 
   <!--
@@ -1023,76 +991,105 @@
       <input name="in1" type="color3" interfacename="tint" />
       <input name="in2" type="color3" nodename="schlick" />
     </multiply>
-    <!-- Closed form, exact in the good-conductor (surface-impedance) limit:
-         Re(R0) = x = min(sqrt(F0), sqrt(c (c - 7 gamma))/24), with c = 16 + 9 F0 and gamma = (1 - F0)/(1 - F82),
-         the ratio of the fractions of the light absorbed at normal incidence and at 82 degrees -->
-    <multiply name="nine_F0" type="color3">
-      <input name="in1" type="color3" nodename="F0_safe" />
-      <input name="in2" type="float" value="9.0" />
-    </multiply>
-    <add name="c" type="color3">
-      <input name="in1" type="color3" nodename="nine_F0" />
-      <input name="in2" type="float" value="16.0" />
+    <!-- The phase of R0 in [0, pi]: the reflectance at the grazing angle cosine 1/7 rises monotonically with it, from the
+         k = 0 dielectric with R0 = sqrt(F0) at phase 0, so bisection finds the conductor through F82 (12 steps, to about
+         4e-04 in phase). If no conductor reaches F82 (an edge tint darker than any conductor can produce), it
+         converges to phase 0, the closest conductor. -->
+    <open_pbr_metal_phase_step name="phase_step1" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" value="0.0, 0.0, 0.0" />
+      <input name="hi" type="color3" value="3.14159265, 3.14159265, 3.14159265" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step2" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step1" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step1" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step3" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step2" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step2" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step4" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step3" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step3" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step5" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step4" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step4" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step6" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step5" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step5" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step7" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step6" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step6" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step8" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step7" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step7" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step9" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step8" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step8" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step10" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step9" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step9" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step11" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step10" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step10" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <open_pbr_metal_phase_step name="phase_step12" type="multioutput">
+      <input name="amplitude" type="color3" nodename="amplitude" />
+      <input name="target" type="color3" nodename="F82" />
+      <input name="lo" type="color3" nodename="phase_step11" output="lo_next" />
+      <input name="hi" type="color3" nodename="phase_step11" output="hi_next" />
+    </open_pbr_metal_phase_step>
+    <add name="phase_sum" type="color3">
+      <input name="in1" type="color3" nodename="phase_step12" output="lo_next" />
+      <input name="in2" type="color3" nodename="phase_step12" output="hi_next" />
     </add>
-    <invert name="one_minus_F82" type="color3">
-      <input name="in" type="color3" nodename="F82" />
-    </invert>
-    <max name="one_minus_F82_safe" type="color3">
-      <input name="in1" type="color3" nodename="one_minus_F82" />
-      <input name="in2" type="float" value="0.000001" />
-    </max>
-    <divide name="gamma" type="color3">
-      <input name="in1" type="color3" nodename="one_minus_F0" />
-      <input name="in2" type="color3" nodename="one_minus_F82_safe" />
-    </divide>
-    <multiply name="seven_gamma" type="color3">
-      <input name="in1" type="color3" nodename="gamma" />
-      <input name="in2" type="float" value="7.0" />
-    </multiply>
-    <subtract name="c_minus_seven_gamma" type="color3">
-      <input name="in1" type="color3" nodename="c" />
-      <input name="in2" type="color3" nodename="seven_gamma" />
-    </subtract>
-    <multiply name="radicand" type="color3">
-      <input name="in1" type="color3" nodename="c" />
-      <input name="in2" type="color3" nodename="c_minus_seven_gamma" />
-    </multiply>
-    <max name="radicand_pos" type="color3">
-      <input name="in1" type="color3" nodename="radicand" />
-      <input name="in2" type="float" value="0.0" />
-    </max>
-    <power name="radicand_sqrt" type="color3">
-      <input name="in1" type="color3" nodename="radicand_pos" />
+    <multiply name="phase" type="color3">
+      <input name="in1" type="color3" nodename="phase_sum" />
       <input name="in2" type="float" value="0.5" />
-    </power>
-    <multiply name="x_estimate" type="color3">
-      <input name="in1" type="color3" nodename="radicand_sqrt" />
-      <input name="in2" type="float" value="0.04166666667" />
     </multiply>
-    <!-- cos(phi) = x/sqrt(F0), at most 1: x is limited to sqrt(F0), the k = 0 dielectric, where no conductor matches F82 -->
-    <divide name="cosine_estimate" type="color3">
-      <input name="in1" type="color3" nodename="x_estimate" />
-      <input name="in2" type="color3" nodename="amplitude" />
-    </divide>
-    <min name="phase_cosine" type="color3">
-      <input name="in1" type="color3" nodename="cosine_estimate" />
-      <input name="in2" type="float" value="1.0" />
-    </min>
-    <multiply name="phase_cosine_sq" type="color3">
-      <input name="in1" type="color3" nodename="phase_cosine" />
-      <input name="in2" type="color3" nodename="phase_cosine" />
-    </multiply>
-    <invert name="phase_sine_sq" type="color3">
-      <input name="in" type="color3" nodename="phase_cosine_sq" />
-    </invert>
-    <max name="phase_sine_sq_pos" type="color3">
-      <input name="in1" type="color3" nodename="phase_sine_sq" />
-      <input name="in2" type="float" value="0.0" />
-    </max>
-    <power name="phase_sine" type="color3">
-      <input name="in1" type="color3" nodename="phase_sine_sq_pos" />
-      <input name="in2" type="float" value="0.5" />
-    </power>
+    <convert name="phase_vector" type="vector3">
+      <input name="in" type="color3" nodename="phase" />
+    </convert>
+    <cos name="phase_cosine_vector" type="vector3">
+      <input name="in" type="vector3" nodename="phase_vector" />
+    </cos>
+    <sin name="phase_sine_vector" type="vector3">
+      <input name="in" type="vector3" nodename="phase_vector" />
+    </sin>
+    <convert name="phase_cosine" type="color3">
+      <input name="in" type="vector3" nodename="phase_cosine_vector" />
+    </convert>
+    <convert name="phase_sine" type="color3">
+      <input name="in" type="vector3" nodename="phase_sine_vector" />
+    </convert>
     <multiply name="R0_real" type="color3">
       <input name="in1" type="color3" nodename="amplitude" />
       <input name="in2" type="color3" nodename="phase_cosine" />
@@ -1101,6 +1098,7 @@
       <input name="in1" type="color3" nodename="amplitude" />
       <input name="in2" type="color3" nodename="phase_sine" />
     </multiply>
+
     <!-- The conductor's complex IOR ratio n = (1 + R0)/(1 - R0) to the ambient medium: real part (1 - F0)/|1 - R0|^2,
          imaginary part 2 Im(R0)/|1 - R0|^2, and |n|^2 = |1 + R0|^2/|1 - R0|^2 = (1 + F0 + 2 Re(R0))/|1 - R0|^2 -->
     <invert name="one_minus_R0_real" type="color3">
@@ -1305,133 +1303,298 @@
       <input name="in1" type="color3" nodename="two_R0m_imag" />
       <input name="in2" type="color3" nodename="ior_denom" />
     </divide>
+    <!-- The bare metal's edge tint: its reflectance at the grazing angle cosine 1/7 is the requested F82, scaled by the
+         ratio of the modified conductor's reflectance there to the unmodified conductor's in vacuum (so for an edge tint
+         no conductor can reach, the edge stays darker than the conductor's by the same factor). F82-tint takes it as a
+         fraction of the Schlick reflectance at 1/7 for the modulated reflectance at normal incidence. -->
+    <open_pbr_conductor_reflectance82 name="conductor_F82" type="color3">
+      <input name="ior" type="color3" nodename="eta_real" />
+      <input name="extinction" type="color3" nodename="eta_imag" />
+    </open_pbr_conductor_reflectance82>
+    <open_pbr_conductor_reflectance82 name="conductor_F82_modulated" type="color3">
+      <input name="ior" type="color3" nodename="ior_real" />
+      <input name="extinction" type="color3" nodename="ior_imag" />
+    </open_pbr_conductor_reflectance82>
+    <max name="conductor_F82_safe" type="color3">
+      <input name="in1" type="color3" nodename="conductor_F82" />
+      <input name="in2" type="float" value="0.000001" />
+    </max>
+    <divide name="F82_ratio" type="color3">
+      <input name="in1" type="color3" nodename="conductor_F82_modulated" />
+      <input name="in2" type="color3" nodename="conductor_F82_safe" />
+    </divide>
+    <multiply name="F82_modulated" type="color3">
+      <input name="in1" type="color3" nodename="F82" />
+      <input name="in2" type="color3" nodename="F82_ratio" />
+    </multiply>
+    <invert name="one_minus_F0_modulated_schlick" type="color3">
+      <input name="in" type="color3" nodename="F0_modulated" />
+    </invert>
+    <multiply name="schlick_term_modulated" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_F0_modulated_schlick" />
+      <input name="in2" type="float" value="0.4626643660" />
+    </multiply>
+    <add name="schlick_modulated" type="color3">
+      <input name="in1" type="color3" nodename="F0_modulated" />
+      <input name="in2" type="color3" nodename="schlick_term_modulated" />
+    </add>
+    <max name="schlick_modulated_safe" type="color3">
+      <input name="in1" type="color3" nodename="schlick_modulated" />
+      <input name="in2" type="float" value="0.000001" />
+    </max>
+    <divide name="edge_tint" type="color3">
+      <input name="in1" type="color3" nodename="F82_modulated" />
+      <input name="in2" type="color3" nodename="schlick_modulated_safe" />
+    </divide>
     <output name="ior" type="color3" nodename="ior_real" />
     <output name="extinction" type="color3" nodename="ior_imag" />
     <output name="reflectance" type="color3" nodename="F0_modulated" />
+    <output name="color82" type="color3" nodename="edge_tint" />
   </nodegraph>
 
   <!--
-    OpenPBR metal residual node definition
+    OpenPBR metal phase bisection step node definition
   -->
-  <nodedef name="ND_open_pbr_metal_residual" node="open_pbr_metal_residual" nodegroup="pbr"
-           doc="Residual edge tint C_res of the conductor with reflectance F0 at normal incidence and tint times the Schlick reflectance at the grazing angle cosine 1/7 (per channel): the requested reflectance F82 there, as a fraction of the lowest reflectance there of any material with this F0 (the k = 0 dielectric with R0 = sqrt(F0)), capped at 1, as in the OpenPBR specification.">
-    <input name="F0" type="color3" value="0.8, 0.8, 0.8" />
-    <input name="tint" type="color3" value="1.0, 1.0, 1.0" />
+  <nodedef name="ND_open_pbr_metal_phase_step" node="open_pbr_metal_phase_step" nodegroup="pbr"
+           doc="One bisection step for the phase of the normal-incidence reflection amplitude R0 = amplitude (cos phase + i sin phase) of the conductor whose reflectance at the grazing angle cosine 1/7 is target, per channel: the bracket [lo, hi] is halved, keeping the half that contains the solution (the reflectance rises with the phase).">
+    <input name="amplitude" type="color3" value="0.5, 0.5, 0.5" />
+    <input name="target" type="color3" value="0.5, 0.5, 0.5" />
+    <input name="lo" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="hi" type="color3" value="3.14159265, 3.14159265, 3.14159265" />
+    <output name="lo_next" type="color3" />
+    <output name="hi_next" type="color3" />
+  </nodedef>
+
+  <!--
+    OpenPBR metal phase bisection step graph definition
+  -->
+  <nodegraph name="NG_open_pbr_metal_phase_step" nodedef="ND_open_pbr_metal_phase_step">
+    <add name="bracket_sum" type="color3">
+      <input name="in1" type="color3" interfacename="lo" />
+      <input name="in2" type="color3" interfacename="hi" />
+    </add>
+    <multiply name="mid" type="color3">
+      <input name="in1" type="color3" nodename="bracket_sum" />
+      <input name="in2" type="float" value="0.5" />
+    </multiply>
+    <convert name="mid_vector" type="vector3">
+      <input name="in" type="color3" nodename="mid" />
+    </convert>
+    <cos name="cosine_vector" type="vector3">
+      <input name="in" type="vector3" nodename="mid_vector" />
+    </cos>
+    <sin name="sine_vector" type="vector3">
+      <input name="in" type="vector3" nodename="mid_vector" />
+    </sin>
+    <convert name="cosine" type="color3">
+      <input name="in" type="vector3" nodename="cosine_vector" />
+    </convert>
+    <convert name="sine" type="color3">
+      <input name="in" type="vector3" nodename="sine_vector" />
+    </convert>
+    <!-- n = (1 + R0)/(1 - R0): real part (1 - |R0|^2)/|1 - R0|^2, imaginary part 2 Im(R0)/|1 - R0|^2 -->
+    <multiply name="R0_real" type="color3">
+      <input name="in1" type="color3" interfacename="amplitude" />
+      <input name="in2" type="color3" nodename="cosine" />
+    </multiply>
+    <multiply name="R0_imag" type="color3">
+      <input name="in1" type="color3" interfacename="amplitude" />
+      <input name="in2" type="color3" nodename="sine" />
+    </multiply>
+    <invert name="one_minus_R0_real" type="color3">
+      <input name="in" type="color3" nodename="R0_real" />
+    </invert>
+    <multiply name="one_minus_R0_real_sq" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_R0_real" />
+      <input name="in2" type="color3" nodename="one_minus_R0_real" />
+    </multiply>
+    <multiply name="R0_imag_sq" type="color3">
+      <input name="in1" type="color3" nodename="R0_imag" />
+      <input name="in2" type="color3" nodename="R0_imag" />
+    </multiply>
+    <add name="denom" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_R0_real_sq" />
+      <input name="in2" type="color3" nodename="R0_imag_sq" />
+    </add>
+    <multiply name="amplitude_sq" type="color3">
+      <input name="in1" type="color3" interfacename="amplitude" />
+      <input name="in2" type="color3" interfacename="amplitude" />
+    </multiply>
+    <invert name="one_minus_amplitude_sq" type="color3">
+      <input name="in" type="color3" nodename="amplitude_sq" />
+    </invert>
+    <divide name="n" type="color3">
+      <input name="in1" type="color3" nodename="one_minus_amplitude_sq" />
+      <input name="in2" type="color3" nodename="denom" />
+    </divide>
+    <multiply name="two_R0_imag" type="color3">
+      <input name="in1" type="color3" nodename="R0_imag" />
+      <input name="in2" type="float" value="2.0" />
+    </multiply>
+    <divide name="k" type="color3">
+      <input name="in1" type="color3" nodename="two_R0_imag" />
+      <input name="in2" type="color3" nodename="denom" />
+    </divide>
+    <open_pbr_conductor_reflectance82 name="reflectance" type="color3">
+      <input name="ior" type="color3" nodename="n" />
+      <input name="extinction" type="color3" nodename="k" />
+    </open_pbr_conductor_reflectance82>
+    <!-- 1 where the reflectance at mid is below the target (the solution is above mid), else 0 -->
+    <subtract name="shortfall" type="color3">
+      <input name="in1" type="color3" interfacename="target" />
+      <input name="in2" type="color3" nodename="reflectance" />
+    </subtract>
+    <multiply name="shortfall_scaled" type="color3">
+      <input name="in1" type="color3" nodename="shortfall" />
+      <input name="in2" type="float" value="10000000.0" />
+    </multiply>
+    <clamp name="above" type="color3">
+      <input name="in" type="color3" nodename="shortfall_scaled" />
+      <input name="low" type="float" value="0.0" />
+      <input name="high" type="float" value="1.0" />
+    </clamp>
+    <mix name="lo_new" type="color3">
+      <input name="fg" type="color3" nodename="mid" />
+      <input name="bg" type="color3" interfacename="lo" />
+      <input name="mix" type="color3" nodename="above" />
+    </mix>
+    <mix name="hi_new" type="color3">
+      <input name="fg" type="color3" interfacename="hi" />
+      <input name="bg" type="color3" nodename="mid" />
+      <input name="mix" type="color3" nodename="above" />
+    </mix>
+    <output name="lo_next" type="color3" nodename="lo_new" />
+    <output name="hi_next" type="color3" nodename="hi_new" />
+  </nodegraph>
+
+  <!--
+    OpenPBR conductor reflectance at the grazing angle cosine 1/7 node definition
+  -->
+  <nodedef name="ND_open_pbr_conductor_reflectance82" node="open_pbr_conductor_reflectance82" nodegroup="pbr"
+           doc="Fresnel reflectance for unpolarized light of a smooth conductor with complex IOR ratio ior + i extinction, at the incident angle cosine 1/7 (about 82 degrees), per channel.">
+    <input name="ior" type="color3" value="1.5, 1.5, 1.5" />
+    <input name="extinction" type="color3" value="0.0, 0.0, 0.0" />
     <output name="out" type="color3" />
   </nodedef>
 
   <!--
-    OpenPBR metal residual graph definition
+    OpenPBR conductor reflectance at the grazing angle cosine 1/7 graph definition
   -->
-  <nodegraph name="NG_open_pbr_metal_residual" nodedef="ND_open_pbr_metal_residual">
-    <clamp name="F0_safe" type="color3">
-      <input name="in" type="color3" interfacename="F0" />
-      <input name="low" type="float" value="0.0001" />
-      <input name="high" type="float" value="0.99999" />
-    </clamp>
-    <power name="amplitude" type="color3">
-      <input name="in1" type="color3" nodename="F0_safe" />
-      <input name="in2" type="float" value="0.5" />
-    </power>
-    <!-- The k = 0 dielectric with R0 = sqrt(F0): n = (1 + sqrt(F0))/(1 - sqrt(F0)) -->
-    <add name="n_num" type="color3">
-      <input name="in1" type="color3" nodename="amplitude" />
-      <input name="in2" type="float" value="1.0" />
-    </add>
-    <invert name="n_den" type="color3">
-      <input name="in" type="color3" nodename="amplitude" />
-    </invert>
-    <divide name="n" type="color3">
-      <input name="in1" type="color3" nodename="n_num" />
-      <input name="in2" type="color3" nodename="n_den" />
-    </divide>
-    <!-- Its Fresnel reflectance at cosine 1/7 (sine squared 48/49): a = n cos(theta_t) = sqrt(n^2 - 48/49) -->
+  <nodegraph name="NG_open_pbr_conductor_reflectance82" nodedef="ND_open_pbr_conductor_reflectance82">
+    <!-- With n + ik the ratio, c = 1/7 and s2 = 1 - c^2 = 48/49: t = n^2 - k^2 - s2, w = sqrt(t^2 + 4 n^2 k^2),
+         a = sqrt((w + t)/2), Rs = (w + c^2 - 2 a c)/(w + c^2 + 2 a c),
+         Rp = Rs (w c^2 + s2^2 - 2 a c s2)/(w c^2 + s2^2 + 2 a c s2), and the reflectance is (Rs + Rp)/2 -->
     <multiply name="n_sq" type="color3">
-      <input name="in1" type="color3" nodename="n" />
-      <input name="in2" type="color3" nodename="n" />
+      <input name="in1" type="color3" interfacename="ior" />
+      <input name="in2" type="color3" interfacename="ior" />
     </multiply>
-    <subtract name="a_sq" type="color3">
+    <multiply name="k_sq" type="color3">
+      <input name="in1" type="color3" interfacename="extinction" />
+      <input name="in2" type="color3" interfacename="extinction" />
+    </multiply>
+    <subtract name="n_sq_minus_k_sq" type="color3">
       <input name="in1" type="color3" nodename="n_sq" />
+      <input name="in2" type="color3" nodename="k_sq" />
+    </subtract>
+    <subtract name="t" type="color3">
+      <input name="in1" type="color3" nodename="n_sq_minus_k_sq" />
       <input name="in2" type="float" value="0.9795918367" />
     </subtract>
-    <power name="a" type="color3">
-      <input name="in1" type="color3" nodename="a_sq" />
+    <multiply name="t_sq" type="color3">
+      <input name="in1" type="color3" nodename="t" />
+      <input name="in2" type="color3" nodename="t" />
+    </multiply>
+    <multiply name="n_sq_k_sq" type="color3">
+      <input name="in1" type="color3" nodename="n_sq" />
+      <input name="in2" type="color3" nodename="k_sq" />
+    </multiply>
+    <multiply name="four_n_sq_k_sq" type="color3">
+      <input name="in1" type="color3" nodename="n_sq_k_sq" />
+      <input name="in2" type="float" value="4.0" />
+    </multiply>
+    <add name="w_sq" type="color3">
+      <input name="in1" type="color3" nodename="t_sq" />
+      <input name="in2" type="color3" nodename="four_n_sq_k_sq" />
+    </add>
+    <power name="w" type="color3">
+      <input name="in1" type="color3" nodename="w_sq" />
       <input name="in2" type="float" value="0.5" />
     </power>
-    <invert name="rs_num" type="color3">
-      <input name="in" type="color3" nodename="a" />
-      <input name="amount" type="float" value="0.1428571429" />
-    </invert>
-    <add name="rs_den" type="color3">
+    <add name="w_plus_t" type="color3">
+      <input name="in1" type="color3" nodename="w" />
+      <input name="in2" type="color3" nodename="t" />
+    </add>
+    <multiply name="a_sq" type="color3">
+      <input name="in1" type="color3" nodename="w_plus_t" />
+      <input name="in2" type="float" value="0.5" />
+    </multiply>
+    <max name="a_sq_pos" type="color3">
+      <input name="in1" type="color3" nodename="a_sq" />
+      <input name="in2" type="float" value="0.0" />
+    </max>
+    <power name="a" type="color3">
+      <input name="in1" type="color3" nodename="a_sq_pos" />
+      <input name="in2" type="float" value="0.5" />
+    </power>
+    <!-- 2 a c, and w + c^2 -->
+    <multiply name="two_a_c" type="color3">
       <input name="in1" type="color3" nodename="a" />
-      <input name="in2" type="float" value="0.1428571429" />
+      <input name="in2" type="float" value="0.2857142857" />
+    </multiply>
+    <add name="w_plus_c_sq" type="color3">
+      <input name="in1" type="color3" nodename="w" />
+      <input name="in2" type="float" value="0.0204081633" />
+    </add>
+    <subtract name="rs_num" type="color3">
+      <input name="in1" type="color3" nodename="w_plus_c_sq" />
+      <input name="in2" type="color3" nodename="two_a_c" />
+    </subtract>
+    <add name="rs_den" type="color3">
+      <input name="in1" type="color3" nodename="w_plus_c_sq" />
+      <input name="in2" type="color3" nodename="two_a_c" />
     </add>
     <divide name="rs" type="color3">
       <input name="in1" type="color3" nodename="rs_num" />
       <input name="in2" type="color3" nodename="rs_den" />
     </divide>
-    <multiply name="b" type="color3">
-      <input name="in1" type="color3" nodename="n_sq" />
-      <input name="in2" type="float" value="0.1428571429" />
+    <!-- w c^2 + s2^2, and 2 a c s2 -->
+    <multiply name="w_c_sq" type="color3">
+      <input name="in1" type="color3" nodename="w" />
+      <input name="in2" type="float" value="0.0204081633" />
     </multiply>
-    <subtract name="rp_num" type="color3">
-      <input name="in1" type="color3" nodename="b" />
-      <input name="in2" type="color3" nodename="a" />
+    <add name="p_base" type="color3">
+      <input name="in1" type="color3" nodename="w_c_sq" />
+      <input name="in2" type="float" value="0.9595835069" />
+    </add>
+    <multiply name="two_a_c_s2" type="color3">
+      <input name="in1" type="color3" nodename="a" />
+      <input name="in2" type="float" value="0.2798833819" />
+    </multiply>
+    <subtract name="rp_ratio_num" type="color3">
+      <input name="in1" type="color3" nodename="p_base" />
+      <input name="in2" type="color3" nodename="two_a_c_s2" />
     </subtract>
-    <add name="rp_den" type="color3">
-      <input name="in1" type="color3" nodename="b" />
-      <input name="in2" type="color3" nodename="a" />
+    <add name="rp_ratio_den" type="color3">
+      <input name="in1" type="color3" nodename="p_base" />
+      <input name="in2" type="color3" nodename="two_a_c_s2" />
     </add>
-    <divide name="rp" type="color3">
-      <input name="in1" type="color3" nodename="rp_num" />
-      <input name="in2" type="color3" nodename="rp_den" />
+    <divide name="rp_ratio" type="color3">
+      <input name="in1" type="color3" nodename="rp_ratio_num" />
+      <input name="in2" type="color3" nodename="rp_ratio_den" />
     </divide>
-    <multiply name="rs_sq" type="color3">
+    <multiply name="rp" type="color3">
       <input name="in1" type="color3" nodename="rs" />
-      <input name="in2" type="color3" nodename="rs" />
+      <input name="in2" type="color3" nodename="rp_ratio" />
     </multiply>
-    <multiply name="rp_sq" type="color3">
-      <input name="in1" type="color3" nodename="rp" />
+    <add name="rs_plus_rp" type="color3">
+      <input name="in1" type="color3" nodename="rs" />
       <input name="in2" type="color3" nodename="rp" />
-    </multiply>
-    <add name="rs_sq_plus_rp_sq" type="color3">
-      <input name="in1" type="color3" nodename="rs_sq" />
-      <input name="in2" type="color3" nodename="rp_sq" />
     </add>
-    <multiply name="F82_min" type="color3">
-      <input name="in1" type="color3" nodename="rs_sq_plus_rp_sq" />
+    <multiply name="reflectance" type="color3">
+      <input name="in1" type="color3" nodename="rs_plus_rp" />
       <input name="in2" type="float" value="0.5" />
     </multiply>
-    <!-- The requested reflectance there: the tint times the Schlick reflectance -->
-    <invert name="one_minus_F0" type="color3">
-      <input name="in" type="color3" nodename="F0_safe" />
-    </invert>
-    <multiply name="schlick_term" type="color3">
-      <input name="in1" type="color3" nodename="one_minus_F0" />
-      <input name="in2" type="float" value="0.4626643660" />
-    </multiply>
-    <add name="schlick" type="color3">
-      <input name="in1" type="color3" nodename="F0_safe" />
-      <input name="in2" type="color3" nodename="schlick_term" />
-    </add>
-    <multiply name="F82" type="color3">
-      <input name="in1" type="color3" interfacename="tint" />
-      <input name="in2" type="color3" nodename="schlick" />
-    </multiply>
-    <!-- C_res = min(1, F82/F82_min) -->
-    <max name="F82_min_safe" type="color3">
-      <input name="in1" type="color3" nodename="F82_min" />
-      <input name="in2" type="float" value="0.000001" />
-    </max>
-    <divide name="ratio" type="color3">
-      <input name="in1" type="color3" nodename="F82" />
-      <input name="in2" type="color3" nodename="F82_min_safe" />
-    </divide>
-    <min name="residual" type="color3">
-      <input name="in1" type="color3" nodename="ratio" />
-      <input name="in2" type="float" value="1.0" />
-    </min>
-    <output name="out" type="color3" nodename="residual" />
+    <output name="out" type="color3" nodename="reflectance" />
   </nodegraph>
 
 </materialx>
